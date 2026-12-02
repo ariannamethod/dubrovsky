@@ -8,7 +8,7 @@ from safetensors.torch import load_file,save_file
 from transformers import AutoTokenizer
 from embedded_experts import ExpertQwen,tensor_hashes
 from isolated_writer import configure_writer,attach_donors,evaluate_writer,weak_side_changes
-from prefix_transport import prefix_graph,source_states,full_margins,bounded_direction
+from prefix_transport import prefix_graph,source_states,full_margins,bounded_direction,physical_endpoint
 from train_role_gain import with_gain
 from train_role_readout import prefix_state
 from probe_role_transfer import prepare_transfer_pairs
@@ -63,14 +63,21 @@ def main():
         block.load_state_dict(initial,strict=True)
         with torch.no_grad():
             for n,d in zip(names,delta.split(sizes)):
-                getattr(block,n).add_(d.reshape_as(initial[n]),alpha=alpha)
+                getattr(block,n).copy_(physical_endpoint(initial[n],d.reshape_as(initial[n]),alpha))
     def snapshot():return {n:v.detach().clone() for n,v in block.state_dict().items()}
     def save(name):
         path=a.output/name;path.mkdir(exist_ok=True)
         save_file({n:v.detach().cpu().contiguous() for n,v in block.state_dict().items()},str(path/'experts.safetensors'))
         (path/'expert_config.json').write_text(json.dumps(asdict(block.config),indent=2))
     saved={arm:load_file(str(getattr(a,arm)),device=a.device) for arm in ('frozen','writer')}
-    deltas={arm:flat_state(s)-flat_state(initial) for arm,s in saved.items()}
+    deltas={arm:flat_state(s).double()-flat_state(initial).double() for arm,s in saved.items()}
+    endpoint_audit=[]
+    for arm,delta in deltas.items():
+        install(delta)
+        assert all(torch.equal(v,saved[arm][n]) for n,v in block.state_dict().items())
+        endpoint_audit.append(dict(arm=arm,all_tensors_exact=True))
+    write('physical-endpoints.json',endpoint_audit)
+    block.load_state_dict(initial,strict=True)
     # Every block's unit is its realized stage37 writer endpoint L2 movement.
     scales=torch.cat([torch.full((size,),max(float((saved['writer'][n]-initial[n]).norm()),1e-8),device=a.device) for n,size in zip(names,sizes)])
     write('parameter-map.json',dict(names=names,sizes=sizes,scales={n:float(scales[sum(sizes[:i])]) for i,n in enumerate(names)},total=sum(sizes)))
@@ -121,12 +128,12 @@ def main():
         fd=[]
         for eps in (.001,.01):
             install(delta,eps);plus=matrix();install(delta,-eps);minus=matrix()
-            measured=(plus-minus)/(2*eps);pred=(jac['full']@delta).reshape_as(measured)
+            measured=(plus-minus)/(2*eps);pred=(jac['full'].double()@delta).reshape_as(measured)
             fd.append(dict(epsilon=eps,max_error=float((measured-pred).abs().max()),rms_error=float((measured-pred).square().mean().sqrt()),predicted_rms=float(pred.square().mean().sqrt()),measured=measured.tolist(),predicted=pred.tolist()))
         for fraction in (.25,.5,1.):
             install(delta,fraction);actual=matrix();native=evaluate_writer(model,train,head32)
             write(f'transport-{arm}-{fraction}.json',native)
-            transport.append(dict(arm=arm,fraction=fraction,aux_actual=actual.tolist(),aux_parent=margin_values.tolist(),full_prediction=(margin_values+(jac['full']@delta).reshape_as(margin_values)*fraction).tolist(),detached_prediction=(margin_values+(jac['detached']@delta).reshape_as(margin_values)*fraction).tolist(),weak=weak_side_changes(baseline,native)))
+            transport.append(dict(arm=arm,fraction=fraction,aux_actual=actual.tolist(),aux_parent=margin_values.tolist(),full_prediction=(margin_values+(jac['full'].double()@delta).reshape_as(margin_values)*fraction).tolist(),detached_prediction=(margin_values+(jac['detached'].double()@delta).reshape_as(margin_values)*fraction).tolist(),weak=weak_side_changes(baseline,native)))
         write(f'finite-difference-{arm}.json',fd)
     write('transport.json',transport)
     # Match the entire readout subvector norm, remove writer movement in both.
@@ -173,7 +180,10 @@ def main():
             delta,info=bounded_direction(j,margin_values,scales,ridge,radius=8.)
             pred=torch.tensor(info['predicted'],device=a.device)
             key=linear_key(pred);options.append((key,delta,info));proposals.append(dict(path=mode,ranking=list(key),**info))
-        key,delta,info=max(options,key=lambda x:x[0]);chosen[mode]=delta
+        key,delta,info=max(options,key=lambda x:x[0])
+        # Freeze the rounded endpoint, then use its exact physical displacement.
+        endpoint=physical_endpoint(flat_state(initial),delta)
+        chosen[mode]=endpoint.double()-flat_state(initial).double()
     write('proposals.json',proposals)
     save_file({k:v.cpu() for k,v in chosen.items()},str(a.output/'directions.safetensors'))
     gains=[]

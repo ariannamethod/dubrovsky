@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 import torch
 from embedded_experts import EmbeddedExperts, ExpertConfig
-from prefix_transport import prefix_graph, bounded_direction
+from prefix_transport import prefix_graph, bounded_direction, physical_endpoint
 
 
 class PrefixTransportTests(unittest.TestCase):
@@ -55,6 +55,13 @@ class PrefixTransportTests(unittest.TestCase):
         self.assertLessEqual(info['normalized_norm'],8.)
         _,small=bounded_direction(j,m,torch.ones(4),1e-5,radius=.1)
         self.assertLessEqual(small['normalized_norm'],.10000001)
+
+    def test_exact_endpoint_survives_sign_changes(self):
+        torch.manual_seed(38)
+        parent=torch.randn(10000)*.01;end=torch.randn(10000)*.01
+        delta=end.double()-parent.double()
+        self.assertTrue(torch.equal(physical_endpoint(parent,delta),end))
+        self.assertTrue(torch.equal(physical_endpoint(parent,delta,0),parent))
 
 
 if __name__=='__main__':unittest.main()

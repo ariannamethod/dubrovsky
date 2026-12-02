@@ -65,3 +65,12 @@ Verify all474 body tensors, frozen expert parameters, prefix hashes and user-ban
 invariance; archive features, Jacobians, all candidates, inputs and readings
 privately. Collect and verify results before stopping/deleting only the owned
 bounded GPU. No stage38 GPU run has occurred at this protocol commit.
+
+Before Jacobian extraction, the Omni 2026-11-27 reports prompted an additional
+physical-endpoint check. FP32 subtract/add failed exact reconstruction in 3576
+frozen and 3575 writer coordinates (maximum9.31e-10). The first worker was stopped
+during preparation; its status, code/payload and termination receipt are retained.
+The corrected helper uses an FP64 physical delta and one final parameter cast,
+with exact saved-endpoint assertions. Candidate directions are likewise frozen
+as physical displacements of their rounded endpoints. The added regression test
+covers sign changes. 168 local tests pass before the replacement run.

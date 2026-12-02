@@ -6,6 +6,11 @@ from isolated_writer import replay_bank
 from train_role_readout import value_logp
 
 
+def physical_endpoint(parent, delta, fraction=1.):
+    """One final cast from the physical FP64 displacement of stored tensors."""
+    return (parent.double()+float(fraction)*delta.double()).to(parent.dtype)
+
+
 def prefix_graph(block, prepared):
     """State-only native recurrence, with no discarded prefix output graph.
 
